@@ -1,10 +1,14 @@
 """Layout profiles: where the fences were for each monitor setup (laptop alone, laptop with a TV, ...).
 
 Every save also notes the fences' positions under the setup that's connected now. When a screen is
-plugged in or removed, we wait for the change to settle, and if that setup was seen before its fences
-go back where they were; otherwise any fence left off-screen is brought back. Nothing is noted while
-screens are changing, so the window system shuffling fences around isn't mistaken for a new layout.
+plugged in, removed, switched off or changes mode, we wait for the change to settle, and if that setup
+was seen before its fences go back where they were; otherwise any fence left off-screen is brought back.
+
+After any screen change nothing is noted until the user moves, resizes or adds a fence themselves:
+Windows shuffles windows around when a monitor drops out (and again as it wakes up through odd interim
+modes), and noting those positions would overwrite the good layout for that setup.
 """
+import re
 import time
 
 from PySide6.QtCore import QObject, QTimer
@@ -19,7 +23,8 @@ def signature(screens=None):
     parts = []
     for s in screens:
         g = s.geometry()
-        parts.append(f"{s.name()} {g.width()}x{g.height()}+{g.x()}+{g.y()}")
+        name = re.sub(r" \(\d+\)$", "", s.name())  # Windows calls a monitor "Name (2)" while it reconnects
+        parts.append(f"{name} {g.width()}x{g.height()}+{g.x()}+{g.y()}")
     return " | ".join(sorted(parts))
 
 
@@ -34,6 +39,7 @@ class LayoutProfiles(QObject):
         super().__init__()
         self.app = app
         self.changing = False  # screens are being added or removed; don't note positions until settled
+        self.held = False  # screens changed since the user last arranged anything; don't note positions
         self.current = app.layout_last or signature()
         self.timer = QTimer(self, singleShot=True, interval=SETTLE_MS, timeout=self.settle)
         qapp = QGuiApplication.instance()
@@ -47,23 +53,28 @@ class LayoutProfiles(QObject):
 
     def screens_changing(self, *_):
         self.changing = True
+        self.held = True
         self.timer.start()
 
+    def user_arranged(self):
+        """The user moved, resized, rolled or added a fence: positions are theirs again, note them."""
+        self.held = False
+
     def settle(self):
-        """The screens have stopped changing: put the fences where they were for this setup."""
+        """The screens have stopped changing: put the fences where they were for this setup.
+        Done even when the setup is the same as before (a monitor switched off and on again):
+        Windows will still have moved the fences off it in the meantime."""
         self.changing = False
-        now = signature()
-        if now != self.current:
-            self.current = now
-            profile = self.app.layouts.get(now) if self.app.layout_profiles else None
-            if profile:
-                self.apply(profile)
+        self.current = signature()
+        profile = self.app.layouts.get(self.current) if self.app.layout_profiles else None
+        if profile:
+            self.apply(profile)
         self.app.rescue_offscreen()
         self.app.save()
 
     def record(self):
         """Note where the fences are for the current setup (called with every save)."""
-        if self.changing or not self.app.layout_profiles:
+        if self.changing or self.held or not self.app.layout_profiles:
             return
         panels = {}
         for panel in self.app.fences:

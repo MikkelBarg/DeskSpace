@@ -497,8 +497,14 @@ class DeskSpace:
 
     def rescue_offscreen(self):
         for panel in self.fences:
-            if self.qapp.screenAt(panel.geometry().center()) is None:
-                panel.move(60, 60)  # saved position is on a monitor that's gone
+            g = panel.geometry()
+            if self.qapp.screenAt(g.center()) is None:  # saved position is on a monitor that's gone
+                panel.move(self.free_spot(g.width(), g.height()).topLeft())  # a free spot, not all in one pile
+
+    def user_arranged(self):
+        """Called when the user moves, resizes, rolls or adds a fence (see LayoutProfiles.record)."""
+        if getattr(self, "layout_profiles_", None) is not None:
+            self.layout_profiles_.user_arranged()
 
     def free_spot(self, w=340, h=230):
         """First free slot, filling from the top-right so default desktop icons stay visible."""
@@ -517,6 +523,7 @@ class DeskSpace:
         rect = rect or self.free_spot(w, h)
         panel = self._add({"id": uuid.uuid4().hex, "kind": kind, "name": name, "x": rect.x(), "y": rect.y(),
                            "w": rect.width(), "h": rect.height(), **extra})
+        self.user_arranged()
         self.schedule_save()
         return panel
 

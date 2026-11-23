@@ -212,6 +212,7 @@ class Panel(QWidget):
             self.drag_start = (rc, self.cursor_pos())
         elif msg.message == WM_EXITSIZEMOVE:
             self.drag_start = None
+            self.app.user_arranged()
             target = self.merge_target
             self.set_merge_target(None)
             if target is not None:  # dropped onto another panel's title bar: combine them as tabs
@@ -313,6 +314,7 @@ class Panel(QWidget):
             return
         if self.manual_drag:
             self.manual_drag = None
+            self.app.user_arranged()
             target = self.merge_target
             self.set_merge_target(None)
             if target is not None:
@@ -388,6 +390,7 @@ class Panel(QWidget):
         self.content.setVisible(not self.rolled)
         self.resize(self.width(), self.title_h if self.rolled else self.full_h)
         self.update()
+        self.app.user_arranged()
         self.app.schedule_save()
 
     def moveEvent(self, _):
