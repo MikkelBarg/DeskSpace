@@ -80,7 +80,10 @@ def keep_above_desktop(lparam):
     desktop (Progman) instead of at the very bottom. Returns True when it did, so Qt must not touch it.
 
     Qt answers WindowStaysOnBottomHint with HWND_BOTTOM. On newer Windows 11 builds the bottom is
-    below Progman, and Win+D raises Progman too, so the fences ended up hidden behind the desktop."""
+    below Progman, and Win+D raises Progman too, so the fences ended up hidden behind the desktop.
+
+    Every stacking change is redirected (Qt turns any of them into HWND_BOTTOM), so a fence can't be
+    raised over apps either. See restack_above_desktop for Win+D, which raises Progman itself."""
     pos = WINDOWPOS.from_address(lparam)
     if pos.flags & SWP_NOZORDER:
         return False
@@ -93,6 +96,59 @@ def keep_above_desktop(lparam):
     else:
         pos.hwndInsertAfter = above or 0  # 0 = HWND_TOP, when nothing is above the desktop
     return True
+
+
+user32.GetTopWindow.argtypes = [HWND]
+user32.GetTopWindow.restype = HWND
+user32.GetDesktopWindow.restype = HWND
+user32.SetWindowPos.argtypes = [HWND, HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+WINEVENTPROC = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, HWND, wintypes.LONG, wintypes.LONG,
+                                  wintypes.DWORD, wintypes.DWORD)
+user32.SetWinEventHook.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, WINEVENTPROC,
+                                   wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
+user32.SetWinEventHook.restype = wintypes.HANDLE
+EVENT_OBJECT_REORDER = 0x8004
+
+
+def restack_above_desktop(windows):
+    """Put the given windows back right above the desktop if any have ended up below it, in the order
+    they had. They must handle WM_WINDOWPOSCHANGING with keep_above_desktop, which does the placing.
+
+    Win+D raises Progman above every app window, but on newer Windows 11 builds the windows it owns
+    (our fences) stay where they were, so they end up behind the desktop."""
+    progman = user32.FindWindowW("Progman", None)
+    if not progman or not windows:
+        return
+    ours, below, passed = [], False, False
+    hwnd = user32.GetTopWindow(None)
+    while hwnd:
+        if hwnd == progman:
+            passed = True
+        elif hwnd in windows:
+            ours.append(hwnd)
+            below = below or passed
+        hwnd = user32.GetWindow(hwnd, 2)  # GW_HWNDNEXT
+    if not below:
+        return
+    for hwnd in ours:  # top to bottom: each goes right above the desktop, under the ones before it
+        user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x13)  # NOSIZE|NOMOVE|NOACTIVATE; placed by keep_above_desktop
+
+
+class DesktopRestacker:
+    """Calls restack_above_desktop whenever the stacking of top-level windows changes (Win+D).
+    windows() returns the handles of the fences that are showing."""
+
+    def __init__(self, windows):
+        self.desktop = user32.GetDesktopWindow()
+        self.timer = QTimer(singleShot=True, interval=30,  # one pass per burst of changes
+                            timeout=lambda: restack_above_desktop(set(windows())))
+        self._proc = WINEVENTPROC(self._on_event)  # kept alive: Windows calls it for as long as we run
+        self.hook = user32.SetWinEventHook(EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER, None, self._proc,
+                                           0, 0, 0)  # WINEVENT_OUTOFCONTEXT: delivered on our own thread
+
+    def _on_event(self, _hook, _event, hwnd, _obj, _child, _thread, _time):
+        if hwnd == self.desktop and not self.timer.isActive():
+            self.timer.start()
 
 
 def class_name(hwnd):

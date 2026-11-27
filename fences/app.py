@@ -149,6 +149,10 @@ class DeskSpace:
         # (taking its owned windows with it), so keep re-attaching fences to the desktop.
         self.desktop_timer = QTimer(interval=3000, timeout=self.check_desktop)
         self.desktop_timer.start()
+        if IS_WINDOWS:
+            from .win32 import DesktopRestacker
+            # Win+D raises the desktop over the fences: put them back on top of it
+            self.restacker = DesktopRestacker(lambda: [int(f.winId()) for f in self.fences if f.isVisible()])
         self.chores_timer = QTimer(interval=30000, timeout=lambda: (self.check_meetings(), self.daily_tidy()))
         self.chores_timer.start()
         QTimer.singleShot(60000, self.daily_tidy)
