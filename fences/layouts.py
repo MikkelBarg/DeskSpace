@@ -94,4 +94,12 @@ class LayoutProfiles(QObject):
 
     def forget(self, sig):
         self.app.layouts.pop(sig, None)
+        if sig == self.current:
+            self.held = True  # or the next save would note the setup straight back
+        self.app.schedule_save()
+
+    def forget_all(self):
+        """Clear every saved setup. The current one is noted again the next time the user arranges a fence."""
+        self.app.layouts.clear()
+        self.held = True
         self.app.schedule_save()

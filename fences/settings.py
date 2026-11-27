@@ -60,6 +60,7 @@ class SettingsWindow(QWidget):
         layout.addWidget(self.nav)
         layout.addWidget(self.area, 1)
         self.entries = []
+        self.page_entry = GENERAL  # the entry whose page is showing (None is General, so not None here)
 
     def open_for(self, panel=None):
         """Show the window on this panel's page, or on General when opened from the tray."""
@@ -105,12 +106,26 @@ class SettingsWindow(QWidget):
         if not 0 <= row < len(self.entries):
             return
         panel = self.entries[row]
+        # Rebuilding the page that's already showing (after a click, or coming back to the window)
+        # keeps it scrolled where it was; only a different page starts at the top.
+        bar = self.area.verticalScrollBar()
+        keep = bar.value() if panel is self.page_entry else 0
+        self.page_entry = panel
         page = QWidget()
         layout = QVBoxLayout(page)
         for box in (self.general_page() if panel is None else self.panel_page(panel)):
             layout.addWidget(box)
         layout.addStretch(1)
+        self.area.setUpdatesEnabled(False)  # no flash of the top of the page before it scrolls back
         self.area.setWidget(page)
+        if keep:
+            bar.setValue(keep)
+
+        def restore():  # the scroll range is only known once the new page has been laid out
+            if self.area.widget() is page:
+                bar.setValue(keep)
+            self.area.setUpdatesEnabled(True)
+        QTimer.singleShot(0, restore)
 
     # -- pages
 
@@ -269,9 +284,23 @@ class SettingsWindow(QWidget):
             forget.clicked.connect(lambda _=False, s=sig: (app.layout_profiles_.forget(s), self.reload_later()))
             row.addWidget(forget)
             form.addRow(row)
-        form.addRow(hint("When you plug in or remove a screen, fences go back to where they were the last time you "
-                         "used that setup. A setup you haven't used before keeps the fences where they are and "
-                         "brings back any that ended up off-screen."))
+        if app.layouts:
+            forget_all = QPushButton("Forget all setups")
+
+            def clear_all():
+                if dialogs.ask(f"Forget all {len(app.layouts)} saved monitor setups?\n\nThe fences stay where they "
+                               "are now. The next time you move one, that becomes the layout for this setup."):
+                    app.layout_profiles_.forget_all()
+                    self.reload_later()
+            forget_all.clicked.connect(clear_all)
+            clear_row = QHBoxLayout()
+            clear_row.addWidget(forget_all)
+            clear_row.addStretch(1)
+            form.addRow(clear_row)
+        form.addRow(hint("When you plug in, remove or switch off a screen, fences go back to where they were the last "
+                         "time you used that setup. A setup you haven't used before keeps the fences where they are "
+                         "and brings back any that ended up off-screen. A setup is saved when you move, resize or "
+                         "add a fence."))
         boxes.append(box)
 
         box, form = group("File tidy")
